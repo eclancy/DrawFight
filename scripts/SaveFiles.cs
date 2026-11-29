@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text.RegularExpressions;
 using Godot;
 
 /// <summary>
@@ -21,6 +23,7 @@ public static class SaveFiles
 	{
 		var config = new ConfigFile();
 		if (shared == null) config.Load(path);
+		// Only ever text this copy wrote: the host's went through Clean.
 		else if (shared.TryGetValue(path, out string text) && text != "") config.Parse(text);
 		return config;
 	}
@@ -36,8 +39,44 @@ public static class SaveFiles
 
 	public static void Share(Dictionary<string, string> files)
 	{
-		shared = new Dictionary<string, string>(files);
+		shared = new Dictionary<string, string>();
+		foreach (string path in SessionFiles)
+			shared[path] = files.TryGetValue(path, out string text) ? Clean(text) : "";
 		Reloaded();
+	}
+
+	static readonly Regex Word = new Regex("^[A-Za-z0-9_]{1,64}$");
+	static readonly Regex QuotedList = new Regex("^\"[A-Za-z0-9_,.-]{0,512}\"$");
+
+	/// <summary>
+	/// The host's file rebuilt from nothing but true/false, whole numbers and lists of ids - all a
+	/// save holds. Its text never reaches ConfigFile.Parse, which builds any Godot object the text
+	/// names, scripts included: a doctored save from a stranger's copy ran code on every computer
+	/// in the room.
+	/// </summary>
+	public static string Clean(string text)
+	{
+		var config = new ConfigFile();
+		string section = null;
+		foreach (string raw in text.Split('\n'))
+		{
+			string line = raw.Trim();
+			if (line.StartsWith('[') && line.EndsWith(']'))
+			{
+				section = line.Substring(1, line.Length - 2);
+				if (!Word.IsMatch(section)) section = null;
+				continue;
+			}
+			int equals = line.IndexOf('=');
+			if (section == null || equals < 1) continue;
+			string key = line.Substring(0, equals);
+			string value = line.Substring(equals + 1);
+			if (!Word.IsMatch(key)) continue;
+			if (value == "true" || value == "false") config.SetValue(section, key, value == "true");
+			else if (int.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int number)) config.SetValue(section, key, number);
+			else if (QuotedList.IsMatch(value)) config.SetValue(section, key, value.Substring(1, value.Length - 2));
+		}
+		return config.EncodeToText();
 	}
 
 	public static void Unshare()

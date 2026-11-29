@@ -22,7 +22,28 @@ public static class RegressionChecks
 		CheckSounds();
 		CheckWeakerIsFaster();
 		CheckStories();
+		CheckSharedSavesAreInert();
 		PrintCalibrationTable();
+	}
+
+	/// <summary>
+	/// A save shared online is rebuilt from plain values (SaveFiles.Clean): a doctored one naming a
+	/// Godot object or a script keeps none of it, and an honest one comes through whole.
+	/// </summary>
+	static void CheckSharedSavesAreInert()
+	{
+		string honest = "[unlocked]\n\ncircy=true\n\n[sets]\n\nstages=\"2,0,1\"\n\n[circy]\n\nat=3\n";
+		string doctored = honest + "\n[evil]\n\nx=Object(RefCounted,\"script\":Object(GDScript,\"script/source\":\"extends RefCounted\"))\n"
+			+ "y=Resource(\"res://icon.png\")\n\n[circy]\n\nz=\"a\\\"b\"\n";
+		string cleaned = SaveFiles.Clean(doctored);
+		var config = new ConfigFile();
+		config.Parse(cleaned);
+		bool kept = (bool)config.GetValue("unlocked", "circy", false) && (string)config.GetValue("sets", "stages", "") == "2,0,1"
+			&& (int)config.GetValue("circy", "at", 0) == 3;
+		bool inert = !cleaned.Contains("Object(") && !cleaned.Contains("Resource(") && !config.HasSection("evil")
+			&& !config.HasSectionKey("circy", "z");
+		if (!kept || !inert) GD.PushError($"RegressionChecks: a shared save was not cleaned:\n{cleaned}");
+		GD.Print($"RegressionChecks: shared saves - {(kept && inert ? "doctored values dropped, honest ones kept" : "NOT CLEAN")}");
 	}
 
 	/// <summary>
